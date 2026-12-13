@@ -17,3 +17,7 @@ logs/
 
 # Feed tokens (ingest for the bot, view for the app). Never commit.
 .polym-tokens
+ios/*.xcodeproj/
+ios/build/
+ios/Payload/
+ios/*.ipa
