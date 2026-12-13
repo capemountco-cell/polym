@@ -10,7 +10,9 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "format": "prettier --write ."
+    "format": "prettier --write .",
+    "bot": "tsx --tsconfig tsconfig.json src/bot/main.ts",
+    "check": "tsx --tsconfig tsconfig.json scripts/check.ts"
   },
   "dependencies": {
     "polymarket-us": "0.1.1"
