@@ -6,6 +6,7 @@ import { PolymarketMarketData } from "@/exchange/polymarket/marketdata";
 import { credentialsFromEnv } from "@/exchange/polymarket/credentials";
 import { PolymarketTrading } from "@/exchange/polymarket/trading";
 import { fileAudit } from "./audit";
+import { feedAudit, feedFromEnv } from "./report";
 import { CONFIG } from "./config";
 import { isLive, LIVE_ENV } from "./orders";
 import { runBot } from "./run";
@@ -28,6 +29,20 @@ async function main(): Promise<number> {
       ? "LIVE: orders are real money. Ctrl-C to stop; create state/STOP to halt."
       : `Dry run: no keys used, no orders sent. Set ${LIVE_ENV}=1 to go live.`,
   );
+  let feed;
+  try {
+    feed = feedFromEnv(process.env);
+  } catch (e) {
+    console.error(e instanceof Error ? e.message : e);
+    return 2;
+  }
+  const fileLog = fileAudit("logs", mode);
+  const audit = feed ? feedAudit(fileLog, feed, mode) : null;
+  console.log(
+    feed
+      ? "Reporting to the Polym feed for the app."
+      : "Feed off (set POLYM_FEED_URL and POLYM_FEED_TOKEN to report to the app).",
+  );
   let interrupted = false;
   const stop = () => {
     if (interrupted) process.exit(130);
@@ -41,7 +56,7 @@ async function main(): Promise<number> {
     md: new PolymarketMarketData(),
     trading,
     state: new BotState("state", mode),
-    audit: fileAudit("logs", mode),
+    audit: audit ?? fileLog,
     now: Date.now,
     sleep: (ms) =>
       new Promise((resolve) => {
@@ -57,6 +72,7 @@ async function main(): Promise<number> {
       }),
     interrupted: () => interrupted,
   });
+  await audit?.flush();
   console.log(`Run ended: ${end.reason} (${end.orders} order${end.orders === 1 ? "" : "s"}).`);
   return end.ok ? 0 : 1;
 }

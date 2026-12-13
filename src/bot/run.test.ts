@@ -151,3 +151,18 @@ describe("runBot", () => {
     expect(end).toMatchObject({ orders: 1, reason: expect.stringMatching(/most per run/) });
   });
 });
+
+describe("balance snapshots", () => {
+  it("live reads the balance for the app at most every 10 minutes; dry never", async () => {
+    const live = setup(T0, true);
+    await runBot({ ...live.deps, maxChecks: 3 });
+    expect(live.fake.count("balance")).toBe(1);
+    expect(live.audit.events.find((e) => e.event === "balance")?.fields).toEqual({
+      currentBalance: 100,
+      buyingPower: 100,
+    });
+    const dry = setup(T0, false);
+    await runBot(dry.deps);
+    expect(dry.audit.events.some((e) => e.event === "balance")).toBe(false);
+  });
+});

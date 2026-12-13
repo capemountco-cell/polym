@@ -173,10 +173,11 @@ export async function sendOrder(ctx: OrderContext, buy: Buy): Promise<OrderOutco
 
   if (!ctx.trading) {
     // Dry run: no keys, no preview. Counts against the dry run's own total so it behaves like live.
+    const seq = state.nextSeq();
     state.raiseSpent(spent + maxCostCents, nowMs);
     state.markOrderTime(nowMs);
     state.record({
-      seq: state.nextSeq(),
+      seq,
       at: new Date(nowMs).toISOString(),
       phase: "would-send",
       plan: plan.kind,
@@ -186,7 +187,7 @@ export async function sendOrder(ctx: OrderContext, buy: Buy): Promise<OrderOutco
       quantity: order.quantity,
       maxCostCents,
     });
-    audit("would-send", { ...summary, preview: "skipped (dry run, no keys)" });
+    audit("would-send", { ...summary, seq, preview: "skipped (dry run, no keys)" });
     return { status: "dry-run", maxCostCents };
   }
 
@@ -221,7 +222,7 @@ export async function sendOrder(ctx: OrderContext, buy: Buy): Promise<OrderOutco
   state.raiseSpent(spent + maxCostCents, nowMs);
   state.markOrderTime(nowMs);
   state.record({ ...base, at: new Date(nowMs).toISOString(), phase: "sending" });
-  audit("sending", summary);
+  audit("sending", { ...summary, seq });
 
   let id: string;
   try {
@@ -235,6 +236,7 @@ export async function sendOrder(ctx: OrderContext, buy: Buy): Promise<OrderOutco
     );
     audit("order-failed", {
       ...summary,
+      seq,
       error: msg,
       kind: e instanceof ExchangeError ? e.kind : "ambiguous",
       reason: "stop file created; never retried",
@@ -242,12 +244,13 @@ export async function sendOrder(ctx: OrderContext, buy: Buy): Promise<OrderOutco
     throw new FatalStop(msg);
   }
   state.record({ ...base, at: new Date(nowMs).toISOString(), phase: "sent", id });
-  audit("sent", { ...summary, id });
+  audit("sent", { ...summary, seq, id });
 
   // Read back the result (a read; a failure here changes nothing).
   try {
     const o = await ctx.trading.order(id);
     audit("order-result", {
+      seq,
       id,
       state: o.state,
       filled: o.filled,
@@ -255,7 +258,11 @@ export async function sendOrder(ctx: OrderContext, buy: Buy): Promise<OrderOutco
       avgPrice: o.avgPrice,
     });
   } catch (e) {
-    audit("order-result-unavailable", { id, error: e instanceof Error ? e.message : "unknown" });
+    audit("order-result-unavailable", {
+      seq,
+      id,
+      error: e instanceof Error ? e.message : "unknown",
+    });
   }
   return { status: "sent", id, maxCostCents };
 }

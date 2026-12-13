@@ -30,6 +30,8 @@ export type RunDeps = {
 export type RunEnd = { ok: boolean; reason: string; orders: number };
 
 const MAX_BACKOFF_MS = 5 * 60_000;
+/** Live only: how often the account balance is read for the app (an account read, never an order). */
+export const BALANCE_EVERY_MS = 10 * 60_000;
 
 /** The least any confirmed order can cost: below this much room under the cap, nothing more can go out. */
 export function cheapestOrderCents(c: BotConfig): number {
@@ -74,6 +76,7 @@ export async function runBot(d: RunDeps): Promise<RunEnd> {
     capCents: c.shared.spendCapCents,
   });
   let backoff = 0;
+  let balanceAt = -Infinity;
   for (let check = 0; d.maxChecks === undefined || check < d.maxChecks; check++) {
     if (d.interrupted()) return end(true, "interrupted");
     try {
@@ -88,6 +91,16 @@ export async function runBot(d: RunDeps): Promise<RunEnd> {
         );
     } catch (e) {
       return end(false, e instanceof Error ? e.message : "state unreadable");
+    }
+
+    if (d.trading && d.now() - balanceAt >= BALANCE_EVERY_MS) {
+      balanceAt = d.now();
+      try {
+        const b = await d.trading.balance();
+        audit("balance", { currentBalance: b.currentBalance, buyingPower: b.buyingPower });
+      } catch (e) {
+        audit("balance-unavailable", { reason: e instanceof Error ? e.message : "unknown" });
+      }
     }
 
     let rateLimited = false;

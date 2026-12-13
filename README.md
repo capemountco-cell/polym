@@ -100,6 +100,28 @@ POLYMARKET_LIVE_TRADING=1 npm run bot
 - If the bot stopped with an order "sending", its outcome is unknown: check
   the Polymarket US app before deleting `state/STOP`.
 
+## The app feed (Supabase)
+
+The iOS app reads the bot's results from two Supabase Edge Functions in the
+`fillsign` project (source in `supabase/`):
+
+- `polym-ingest`: the bot posts its own audit events (checks, orders, fills,
+  live balance every 10 min). Header `x-polym-token`.
+- `polym-app`: the app reads orders with profit (settlements from Polymarket US
+  public data), balance history, run status and the live BTC books. Header
+  `x-polym-view`.
+
+Both tokens are stored only as SHA-256 hashes (`public.polym_auth`); the tables
+have RLS on with no client policies. **No Polymarket key is ever sent to
+Supabase or the phone.** To report, set before `npm run bot`:
+
+```sh
+export POLYM_FEED_URL=https://qxicmbqqyedtggaowvrr.supabase.co/functions/v1/polym-ingest
+export POLYM_FEED_TOKEN=...   # from your .polym-tokens file
+```
+
+If the feed is down the bot carries on and only prints one warning.
+
 ## Notes
 
 - Polymarket US is down for maintenance on Thursdays, 6–8am ET: open orders are
