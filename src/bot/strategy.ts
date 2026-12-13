@@ -34,7 +34,7 @@ const MIN = 60_000;
 const UP_DOWN = "ASSET_PRICE_MARKET_TYPE_UP_DOWN";
 const ABOVE_BELOW = "ASSET_PRICE_MARKET_TYPE_ABOVE_BELOW";
 const wait = (reason: string): Decision => ({ action: "wait", reason });
-const fmt = (n: number) => n.toFixed(n * 100 === Math.round(n * 100) ? 2 : 3);
+const fmt = (n: number) => n.toFixed(toMicros(n) % 10_000 === 0 ? 2 : 3);
 
 /** The Up/Down window of a series that contains now. */
 export function updownPlan(series: UpDownSeries, nowMs: number): Plan & { kind: "updown" } {
