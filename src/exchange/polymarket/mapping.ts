@@ -8,6 +8,7 @@ import { APIError, type CreateOrderParams } from "polymarket-us";
 import { priceString } from "@/lib/price";
 import {
   ExchangeError,
+  type AssetTerms,
   type Balance,
   type EventSummary,
   type MarketInfo,
@@ -49,7 +50,35 @@ export function marketFrom(raw: unknown): MarketInfo {
     bestBid: amount(m["bestBidQuote"]),
     bestAsk: amount(m["bestAskQuote"]),
     endDate: str(m["endDate"]),
+    feeCoefficient: num(m["feeCoefficient"]),
+    terms: termsFrom(m["assetPriceTerms"]),
+    yesIsLong: yesIsLongFrom(m["marketSides"]),
   };
+}
+
+function termsFrom(raw: unknown): AssetTerms | null {
+  const t = obj(raw);
+  const marketType = str(t["marketType"]);
+  if (!marketType) return null;
+  const symbol = str(obj(t["asset"])["symbol"]);
+  return {
+    marketType,
+    symbol: symbol ? symbol.toLowerCase() : null,
+    horizon: str(t["horizon"]),
+    windowStart: str(t["windowStart"]),
+    windowEnd: str(t["windowEnd"]),
+    priceToBeat: amount(t["priceToBeat"]),
+    strike: amount(t["strike"]),
+  };
+}
+
+/** From marketSides: true when the side described "Yes" is long, false when it is short; null if unclear. */
+function yesIsLongFrom(raw: unknown): boolean | null {
+  if (!Array.isArray(raw)) return null;
+  const yes = raw.map(obj).filter((x) => str(x["description"])?.toLowerCase() === "yes");
+  if (yes.length !== 1) return null;
+  const long = yes[0]!["long"];
+  return typeof long === "boolean" ? long : null;
 }
 
 export function eventFrom(raw: unknown): EventSummary | null {
@@ -158,11 +187,14 @@ export function errorFrom(e: unknown): ExchangeError {
           : s === 400 || s === 404 || s === 409
             ? "rejected"
             : "ambiguous";
-    return new ExchangeError(
-      `Polymarket US answered ${s}: ${String(e.message).slice(0, 160)}`,
-      kind,
-      s,
-    );
+    const text = String(e.message);
+    // Cloudflare answers with an HTML page; keep it out of logs.
+    const msg = /^\s*</.test(text)
+      ? /\b1015\b|rate.?limit/i.test(text)
+        ? "Cloudflare rate limit page"
+        : "HTML error page"
+      : text.slice(0, 160);
+    return new ExchangeError(`Polymarket US answered ${s}: ${msg}`, kind, s);
   }
   return new ExchangeError(
     `Polymarket US call failed: ${e instanceof Error ? e.message.slice(0, 160) : "unknown error"}`,

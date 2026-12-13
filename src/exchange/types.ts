@@ -31,6 +31,28 @@ export type MarketInfo = {
   bestBid: number | null;
   bestAsk: number | null;
   endDate: string | null;
+  /** The taker fee coefficient the market lists (crypto markets: 0.11); null when absent. */
+  feeCoefficient: number | null;
+  /** Crypto price terms (Up/Down windows, above/below strikes); null for other markets. */
+  terms: AssetTerms | null;
+  /** The "Yes" side is the long side (BUY_LONG buys Yes); null when the market doesn't say. */
+  yesIsLong: boolean | null;
+};
+
+/** assetPriceTerms of a crypto market. */
+export type AssetTerms = {
+  /** e.g. ASSET_PRICE_MARKET_TYPE_UP_DOWN, ASSET_PRICE_MARKET_TYPE_ABOVE_BELOW. */
+  marketType: string;
+  /** Lower case, e.g. "btc". */
+  symbol: string | null;
+  /** e.g. "15m", "1h", "hourly". */
+  horizon: string | null;
+  windowStart: string | null;
+  windowEnd: string | null;
+  /** Up/Down: the index price at the window start; null until it is set. */
+  priceToBeat: number | null;
+  /** Above/below: the strike. */
+  strike: number | null;
 };
 
 export type EventSummary = {
@@ -80,6 +102,8 @@ export type Placed = { id: string };
 export interface MarketData {
   market(slug: string): Promise<MarketInfo>;
   quote(slug: string): Promise<Quote>;
+  /** One event by slug, with all its markets (any status). */
+  event(slug: string): Promise<EventSummary>;
   /** Active, not-closed events matching a search, with their markets. */
   search(query: string, limit: number): Promise<EventSummary[]>;
   /** A page of active, not-closed events. */
