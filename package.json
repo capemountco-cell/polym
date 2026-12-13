@@ -12,7 +12,8 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "bot": "tsx --tsconfig tsconfig.json src/bot/main.ts",
-    "check": "tsx --tsconfig tsconfig.json scripts/check.ts"
+    "check": "tsx --tsconfig tsconfig.json scripts/check.ts",
+    "edges": "tsx --tsconfig tsconfig.json scripts/scan-edges.ts"
   },
   "dependencies": {
     "polymarket-us": "0.1.1"

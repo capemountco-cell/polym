@@ -31,10 +31,10 @@ function graph(entry: string): Set<string> {
   return seen;
 }
 
-describe("keyless check script", () => {
-  const files = [...graph(join(root, "scripts/check.ts"))].map((f) => f.slice(root.length + 1));
+describe.each(["scripts/check.ts", "scripts/scan-edges.ts"])("keyless script %s", (entry) => {
+  const files = [...graph(join(root, entry))].map((f) => f.slice(root.length + 1));
   it("imports no order, trading or credential code", () => {
-    expect(files).toContain("src/bot/scan.ts");
+    expect(files).toContain("src/exchange/polymarket/marketdata.ts");
     for (const bad of [
       "src/bot/orders.ts",
       "src/bot/run.ts",
