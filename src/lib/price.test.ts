@@ -51,3 +51,13 @@ describe("quantities and money", () => {
     expect(ceilCents(0.1 + 0.2)).toBe(30);
   });
 });
+
+describe("price strings", () => {
+  it("are exact with at least two decimals", async () => {
+    const { priceString } = await import("./price");
+    expect(priceString(0.4)).toBe("0.40");
+    expect(priceString(0.405)).toBe("0.405");
+    expect(priceString(0.1 + 0.2)).toBe("0.30");
+    expect(priceString(0.07)).toBe("0.07");
+  });
+});

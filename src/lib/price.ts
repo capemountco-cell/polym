@@ -53,3 +53,10 @@ export function alignQtyDown(qty: number, minQty: number): number {
 
 /** Whole cents from dollars, rounding up (for worst-case costs). */
 export const ceilCents = (dollars: number): number => Math.ceil(toMicros(dollars) / 10_000 - 1e-9);
+
+/** A price as the exchange's decimal string: exact, at least 2 decimals ("0.40", "0.405"). */
+export function priceString(price: number): string {
+  const s = fromMicros(toMicros(price)).toFixed(6).replace(/0+$/, "");
+  const [whole, frac = ""] = s.split(".");
+  return `${whole}.${frac.padEnd(2, "0")}`;
+}
