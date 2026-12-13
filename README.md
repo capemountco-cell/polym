@@ -1,24 +1,62 @@
 # Polym
 
-blank
+Trading tools for [Polymarket US](https://polymarket.us), the CFTC-regulated US
+prediction market, built on the official
+[`polymarket-us`](https://www.npmjs.com/package/polymarket-us) TypeScript SDK.
+It reuses the exchange-independent parts of edart-api (a Kalshi bot); see
+[docs/PORTING.md](docs/PORTING.md).
 
-This project was built with [Lovable](https://lovable.dev).
+> **There is no sandbox. Every Polymarket US order is real money.** Code here runs
+> dry unless you set `POLYMARKET_LIVE_TRADING=1` yourself.
 
-## Build with Lovable
+## Layout
 
-Continue developing this project in the [Lovable editor](https://lovable.dev/projects/38dff952-67cf-4f53-8b3a-f9ef3a19caf3).
+| Path                       | What it is                                                                      |
+| -------------------------- | ------------------------------------------------------------------------------- |
+| `src/exchange/types.ts`    | The one exchange interface: `MarketData` (public, keyless) and `Trading` (keys) |
+| `src/exchange/polymarket/` | Its implementation with the `polymarket-us` SDK, and the response mapping       |
+| `src/lib/price.ts`         | Exact tick, price and quantity maths (ticks can be 0.005, sizes 0.01)           |
+| `src/lib/fees.ts`          | Taker fee from docs.polymarket.us/fees.md, and a worst-case fee for caps        |
+| `src/lib/guards.ts`        | Size cap, sell-within-held and refusal breaker (from edart-api)                 |
+| `src/lib/*`                | Other helpers ported from edart-api                                             |
 
-- **Ship faster**: describe what you want to build and Lovable handles the code.
-- **Stay in sync**: every change made in Lovable is committed straight to this repository.
-- **Full ownership**: this code is yours. Push to `main` on GitHub and your changes sync back into Lovable, ready for your next prompt.
+Prices are always **YES prices in dollars** (0.01–0.99), as Polymarket US defines
+them. Buying NO at q is a `BUY_SHORT` at YES price `1 − q`.
 
-## Development
+## Setup
 
-Prefer working locally? You need Node.js and npm — [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating).
+Node 20 or newer:
 
 ```sh
-git clone <this-repository-url>
-cd <repository-name>
-npm i
-npm run dev
+npm ci
+npm test          # unit tests, fake exchange clients, no network, no keys
+npm run typecheck
+npm run lint
 ```
+
+Run TypeScript with `npx tsx`, not Bun: Bun loads `.env` on its own, which can
+turn a "test" run into a live one.
+
+## API keys
+
+Only needed for live trading and account reads, never for tests or dry runs.
+
+1. Create a key at <https://polymarket.us/developer> (KYC complete; sign in the
+   same way you sign in to the app). The secret is shown once.
+2. Export it in your own shell, or put it in a git-ignored `.env`:
+   `POLYMARKET_KEY_ID` and `POLYMARKET_SECRET_KEY` (see `.env.example`).
+3. Never commit, paste or log the keys. If one leaks, revoke it at the developer
+   portal and make a new one.
+
+| Variable                  | Purpose                                               |
+| ------------------------- | ----------------------------------------------------- |
+| `POLYMARKET_KEY_ID`       | API key ID (was `KALSHI_API_KEY_ID` in edart-api)     |
+| `POLYMARKET_SECRET_KEY`   | Ed25519 secret, base64 (was `KALSHI_PRIVATE_KEY`)     |
+| `POLYMARKET_LIVE_TRADING` | Set to `1` only by you, to let a bot send real orders |
+
+## Notes
+
+- Polymarket US is down for maintenance on Thursdays, 6–8am ET: open orders are
+  canceled and every request returns 503.
+- The public rate limit is 25 requests/second per IP.
+- Fees: <https://docs.polymarket.us/fees.md>.
