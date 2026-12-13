@@ -1,0 +1,28 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # No secrets here, ever: tests use fake exchange clients and never reach the network.
+    env:
+      POLYMARKET_KEY_ID: ""
+      POLYMARKET_SECRET_KEY: ""
+      POLYMARKET_LIVE_TRADING: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test

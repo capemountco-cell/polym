@@ -1,1 +1,23 @@
 node_modules/
+dist/
+
+# Secrets: keys live only in your shell or a local .env, never in git.
+.env
+.env.*
+!.env.example
+
+# The bot's own state (spend total, last order time, stop file) and audit logs.
+state/
+logs/
+*.log
+
+.DS_Store
+.vscode/*
+.idea
+
+# Feed tokens (ingest for the bot, view for the app). Never commit.
+.polym-tokens
+ios/*.xcodeproj/
+ios/build/
+ios/Payload/
+ios/*.ipa
