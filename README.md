@@ -19,6 +19,8 @@ It reuses the exchange-independent parts of edart-api (a Kalshi bot); see
 | `src/lib/fees.ts`          | Taker fee from docs.polymarket.us/fees.md, and a worst-case fee for caps        |
 | `src/lib/guards.ts`        | Size cap, sell-within-held and refusal breaker (from edart-api)                 |
 | `src/lib/*`                | Other helpers ported from edart-api                                             |
+| `src/bot/`                 | The bot: confirmed tables, rules, the one order function, state, loop           |
+| `scripts/check.ts`         | Keyless check of what the bot would do now (imports no order code)              |
 
 Prices are always **YES prices in dollars** (0.01–0.99), as Polymarket US defines
 them. Buying NO at q is a `BUY_SHORT` at YES price `1 − q`.
@@ -53,6 +55,50 @@ Only needed for live trading and account reads, never for tests or dry runs.
 | `POLYMARKET_KEY_ID`       | API key ID (was `KALSHI_API_KEY_ID` in edart-api)     |
 | `POLYMARKET_SECRET_KEY`   | Ed25519 secret, base64 (was `KALSHI_PRIVATE_KEY`)     |
 | `POLYMARKET_LIVE_TRADING` | Set to `1` only by you, to let a bot send real orders |
+
+## The bot
+
+Three strategies on Polymarket US BTC markets, under one set of caps. The
+values are the tables the user confirmed (Dec 13 2026) and live in
+`src/bot/config.ts`; changing any of them needs a new written yes.
+
+| Strategy              | Market                                    | Rule                                                                                                                                                                                |
+| --------------------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| BTC Up or Down 15m    | `cpc-btc-updown-15m-<window start>`       | Buy 2 YES (Up) at 0.40, IOC, when the best ask is 0.40 or less. Once per window; not with under 60 s left.                                                                          |
+| BTC Up or Down Hourly | `cpc-btc-updown-1h-<window start>`        | Same rule, hourly window.                                                                                                                                                           |
+| BTC hourly ladder     | `cpc-btc-above-hr-<settle time>-<strike>` | At :45-:46 (14-15 min left), the strike within 2% of BTC whose YES ask or NO price is 0.90-0.95, closest to 0.925. 1 contract at the price seen (at most 0.95), IOC. Once per hour. |
+
+Shared: **$2.00 all-time** worst-case spend (price plus the highest fee,
+saved to disk before each order and never lowered), 5 orders per run, 60 s
+between orders, a check every 30 s, `AUTOMATIC` order flag.
+
+Before every order the one order function (`src/bot/orders.ts`) checks the
+stop file, that the market is open and is the window in its slug, the tick,
+minimum size and fee, the time left, every table value, the price against the
+ask, the per-window, per-run, pace and spend limits. Live only, it then checks
+buying power and asks the exchange for a preview; a failed preview skips the
+order. An order that errors or times out creates `state/STOP` and ends the run.
+**Nothing is ever retried.**
+
+```sh
+npm run check   # keyless: what the bot would do at current prices
+npm run bot     # dry run: no keys, no orders; logs to logs/, state in state/dry/
+```
+
+Live, with your keys in the environment (from https://polymarket.us/developer):
+
+```sh
+export POLYMARKET_KEY_ID=...        # in your own shell, never in a file in this repo
+export POLYMARKET_SECRET_KEY=...
+POLYMARKET_LIVE_TRADING=1 npm run bot
+```
+
+- Stop at any time: Ctrl-C, or `touch state/STOP` (the bot will not start
+  again until you delete it, after checking your open orders and activity).
+- The live total is in `state/live/spend.json`. The dry run keeps its own in
+  `state/dry/`; delete that folder to start a fresh dry run.
+- If the bot stopped with an order "sending", its outcome is unknown: check
+  the Polymarket US app before deleting `state/STOP`.
 
 ## Notes
 
