@@ -3,19 +3,20 @@
 // It sends a real order only when POLYMARKET_LIVE_TRADING=1, which the user
 // sets themselves.
 //
-// Before each order: stop file, market open, every table value, price sanity
-// against the best ask, orders this run, pace, spend cap. Live only: buying
+// Before each order: stop file, the market (open, kind, window times, tick,
+// minimum, fee), time left, every table value, price sanity against the ask
+// of the side bought, orders this window and this run, pace, spend cap. Live only: buying
 // power and an exchange preview (skip on failure). Then the worst-case cost is
 // added to the saved total, and the order is sent ONCE. Any error or timeout
 // on the send creates the stop file and ends the run: it is never retried.
 
 import {
   ExchangeError,
-  isBuy,
+  outcomeOf,
   pricePaid,
-  type MarketInfo,
   type OrderRequest,
   type Quote,
+  type MarketInfo,
   type Trading,
 } from "@/exchange/types";
 import { maxBuyCostCents } from "@/lib/fees";
@@ -23,6 +24,14 @@ import { inV1Range, isAlignedQty, isOnTick, toMicros } from "@/lib/price";
 import type { Audit } from "./audit";
 import type { BotConfig } from "./config";
 import type { BotState } from "./state";
+import {
+  inWindow,
+  marketProblem,
+  timeProblem,
+  windowKey,
+  type Decision,
+  type Plan,
+} from "./strategy";
 
 export const LIVE_ENV = "POLYMARKET_LIVE_TRADING";
 export const isLive = (env: NodeJS.ProcessEnv = process.env): boolean => env[LIVE_ENV] === "1";
@@ -45,76 +54,116 @@ export type OrderOutcome =
   | { status: "dry-run"; maxCostCents: number }
   | { status: "sent"; id: string; maxCostCents: number };
 
+export type Buy = Extract<Decision, { action: "buy" }>;
+
+/** How many orders this run's state holds for the plan's window (any phase). */
+export function ordersInWindow(c: BotConfig, state: BotState, plan: Plan): number {
+  const key = windowKey(c, plan);
+  return new Set(
+    state
+      .records()
+      .filter((r) => inWindow(key, r.marketSlug))
+      .map((r) => r.seq),
+  ).size;
+}
+
 /** Every check that doesn't need the exchange; a reason to refuse, or null. */
 export function refusal(
   c: BotConfig,
+  plan: Plan,
   market: MarketInfo,
   quote: Quote,
   order: OrderRequest,
   ordersThisRun: number,
+  ordersThisWindow: number,
+  nowMs: number,
 ): string | null {
-  if (order.marketSlug !== c.marketSlug || market.slug !== c.marketSlug)
-    return "not the confirmed market";
-  if (!market.open) return `market is not open (${market.status})`;
-  if (order.intent !== c.intent || !isBuy(order.intent)) return "not the confirmed side (buy YES)";
-  if (order.tif !== c.tif) return "not immediate-or-cancel";
-  if (order.manual !== c.manual) return "manualOrderIndicator must be AUTOMATIC";
-  if (toMicros(order.yesPrice) !== toMicros(c.limitPrice))
-    return `price ${order.yesPrice} is not the confirmed ${c.limitPrice}`;
-  if (order.quantity <= 0 || order.quantity > c.quantity)
-    return `quantity ${order.quantity} is not within 1-${c.quantity}`;
-  if (market.tick === null) return "the market gives no tick size";
-  if (market.minQty === null) return "the market gives no minimum quantity";
+  if (order.marketSlug !== market.slug || quote.slug !== market.slug)
+    return "order, market and quote are not the same market";
+  const bad = marketProblem(c, plan, market) ?? timeProblem(c, plan, nowMs);
+  if (bad) return bad;
+  if (order.tif !== c.shared.tif) return "not immediate-or-cancel";
+  if (order.manual !== c.shared.manual) return "manualOrderIndicator must be AUTOMATIC";
+  const tick = market.tick!;
   if (!inV1Range(order.yesPrice)) return "price outside 0.01-0.99";
-  if (!isOnTick(order.yesPrice, market.tick))
-    return `price ${order.yesPrice} is not on the ${market.tick} tick`;
-  if (!isAlignedQty(order.quantity, market.minQty))
-    return `quantity ${order.quantity} is not a multiple of the minimum ${market.minQty}`;
-  if (quote.bestAsk === null) return "no ask on the book";
-  if (quote.bestAsk > c.triggerAsk + 1e-9)
-    return `best ask ${quote.bestAsk} is above the trigger ${c.triggerAsk}`;
-  if (
-    toMicros(order.yesPrice) - toMicros(quote.bestAsk) >
-    c.maxTicksAboveAsk * toMicros(market.tick)
-  ) {
-    return `price ${order.yesPrice} is more than ${c.maxTicksAboveAsk} ticks above the best ask ${quote.bestAsk} (likely a pricing bug)`;
+  if (!isOnTick(order.yesPrice, tick)) return `price ${order.yesPrice} is not on the ${tick} tick`;
+  if (!(order.quantity > 0) || !isAlignedQty(order.quantity, market.minQty!))
+    return `quantity ${order.quantity} is not a positive multiple of the minimum ${market.minQty}`;
+
+  // The ask of the side bought: YES ask, or NO ask = 1 - YES bid.
+  const side = outcomeOf(order.intent);
+  const yesQuote = side === "yes" ? quote.bestAsk : quote.bestBid;
+  if (yesQuote === null)
+    return side === "yes" ? "no ask on the book" : "no bid on the book (no NO ask)";
+  const paid = pricePaid(order);
+  const sideAsk = side === "yes" ? yesQuote : (1e6 - toMicros(yesQuote)) / 1e6;
+  if (toMicros(paid) - toMicros(sideAsk) > c.shared.maxTicksAboveAsk * toMicros(tick))
+    return `price ${paid} is more than ${c.shared.maxTicksAboveAsk} ticks above the ask ${sideAsk} (likely a pricing bug)`;
+
+  if (plan.kind === "updown") {
+    if (order.intent !== "BUY_LONG") return "Up/Down only buys YES (Up)";
+    if (toMicros(order.yesPrice) !== toMicros(c.updown.limitPrice))
+      return `price ${order.yesPrice} is not the confirmed ${c.updown.limitPrice}`;
+    if (order.quantity > c.updown.quantity)
+      return `quantity ${order.quantity} is above ${c.updown.quantity}`;
+    if (yesQuote > c.updown.triggerAsk + 1e-9)
+      return `best ask ${yesQuote} is above the trigger ${c.updown.triggerAsk}`;
+    if (ordersThisWindow >= c.updown.maxOrdersPerWindow) return "already an order in this window";
+  } else {
+    if (order.intent !== "BUY_LONG" && order.intent !== "BUY_SHORT") return "the ladder only buys";
+    if (paid < c.ladder.minPrice - 1e-9 || paid > c.ladder.maxPrice + 1e-9)
+      return `price ${paid} is outside ${c.ladder.minPrice}-${c.ladder.maxPrice}`;
+    if (toMicros(paid) !== toMicros(sideAsk))
+      return `price ${paid} is not the ask seen (${sideAsk})`;
+    if (order.quantity > c.ladder.quantity)
+      return `quantity ${order.quantity} is above ${c.ladder.quantity}`;
+    if (ordersThisWindow >= c.ladder.maxOrdersPerHour) return "already a ladder order this hour";
   }
-  if (ordersThisRun >= c.maxOrdersPerRun) return `already ${ordersThisRun} orders this run`;
+  if (ordersThisRun >= c.shared.maxOrdersPerRun) return `already ${ordersThisRun} orders this run`;
   return null;
 }
 
-export async function sendOrder(
-  ctx: OrderContext,
-  market: MarketInfo,
-  quote: Quote,
-  order: OrderRequest,
-): Promise<OrderOutcome> {
+export async function sendOrder(ctx: OrderContext, buy: Buy): Promise<OrderOutcome> {
   const { config: c, state, audit, nowMs } = ctx;
+  const { plan, market, quote, order } = buy;
   const skip = (reason: string): OrderOutcome => {
     audit("order-skipped", { reason });
     return { status: "skipped", reason };
   };
 
   if (state.stopped()) throw new FatalStop("stop file present");
-  const bad = refusal(c, market, quote, order, ctx.ordersThisRun);
+  const bad = refusal(
+    c,
+    plan,
+    market,
+    quote,
+    order,
+    ctx.ordersThisRun,
+    ordersInWindow(c, state, plan),
+    nowMs,
+  );
   if (bad) return skip(bad);
 
   // Pace and cap from disk (throws, and so stops, if a saved file can't be read).
   const last = state.lastOrderAt();
-  if (last !== null && nowMs - last < c.minSecondsBetweenOrders * 1000) {
+  if (last !== null && nowMs - last < c.shared.minSecondsBetweenOrders * 1000) {
     return skip(
-      `last order ${Math.round((nowMs - last) / 1000)} s ago; the least is ${c.minSecondsBetweenOrders} s`,
+      `last order ${Math.round((nowMs - last) / 1000)} s ago; the least is ${c.shared.minSecondsBetweenOrders} s`,
     );
   }
   const maxCostCents = maxBuyCostCents(order.quantity, pricePaid(order));
   const spent = state.spentCents();
-  if (spent + maxCostCents > c.spendCapCents) {
-    return skip(`spend cap: ${spent}c spent + ${maxCostCents}c worst case > ${c.spendCapCents}c`);
+  if (spent + maxCostCents > c.shared.spendCapCents) {
+    return skip(
+      `spend cap: ${spent}c spent + ${maxCostCents}c worst case > ${c.shared.spendCapCents}c`,
+    );
   }
 
   const summary = {
+    plan: plan.kind,
     marketSlug: order.marketSlug,
-    side: "buy YES",
+    side: outcomeOf(order.intent) === "yes" ? "buy YES" : "buy NO",
+    intent: order.intent,
     yesPrice: order.yesPrice,
     quantity: order.quantity,
     tif: order.tif,
@@ -130,6 +179,8 @@ export async function sendOrder(
       seq: state.nextSeq(),
       at: new Date(nowMs).toISOString(),
       phase: "would-send",
+      plan: plan.kind,
+      intent: order.intent,
       marketSlug: order.marketSlug,
       yesPrice: order.yesPrice,
       quantity: order.quantity,
@@ -160,6 +211,8 @@ export async function sendOrder(
   const seq = state.nextSeq();
   const base = {
     seq,
+    plan: plan.kind,
+    intent: order.intent,
     marketSlug: order.marketSlug,
     yesPrice: order.yesPrice,
     quantity: order.quantity,

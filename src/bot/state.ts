@@ -49,6 +49,8 @@ export type OrderRecord = {
   seq: number;
   at: string;
   phase: "would-send" | "sending" | "sent" | "failed";
+  plan?: "updown" | "ladder";
+  intent?: string;
   marketSlug: string;
   yesPrice: number;
   quantity: number;
